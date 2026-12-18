@@ -10,8 +10,9 @@ Mechanism:
    they're imported directly (not via RPC):
 
    - ``get_chart``: lets ``create_charts`` load our JSON files.
-   - ``sync_financial_report_templates``: defensively skip our
-     charts (they don't have ERPNext's report-template metadata).
+   - ``sync_financial_report_templates``: for our VN charts, skip ERPNext's
+     English-category default templates but still sync this app's own
+     TT99 financial report templates.
 
    The patch is applied via three entry points:
 
@@ -139,16 +140,26 @@ def ensure_patched(bootinfo=None):
     # ---- Patch 2: sync_financial_report_templates() ----
     # ERPNext calls get_chart() on the chart name and expects a non-None dict.
     # For our VN charts, get_chart returns just the account tree dict (which
-    # supports .get() so it doesn't crash). But for safety we also wrap the
-    # function to skip syncing entirely when our chart is selected — VN có 2
-    # script report riêng (VN Bảng Cân Đối Kế Toán / VN Báo Cáo Kết Quả Kinh Doanh)
-    # dùng Account.root_type nên không phụ thuộc template tiếng Anh của ERPNext.
+    # supports .get() so it doesn't crash). Khi chart thuộc VN: bỏ qua template
+    # mặc định tiếng Anh (theo account_category) của ERPNext nhưng VẪN sync
+    # template VN của app này (thư mục financial_report_template/) để báo cáo
+    # B01-DN/B02-DN theo TT99 tự được tạo khi tạo Company.
     _original_sync = _frt_mod.sync_financial_report_templates
 
     def _patched_sync(chart_of_accounts=None, existing_company=None):
         if chart_of_accounts in _CHARTS:
-            # Our VN chart — skip default report template creation.
-            # ERPNext's BS / P&L templates assume English account headings.
+            # Lỗi sync không được phá việc tạo Company: log + nuốt, luôn reset
+            # cờ in_import (hàm gốc đặt cờ này mà không có finally).
+            sync_app = getattr(_frt_mod, "_sync_templates_for", None)
+            try:
+                if sync_app:
+                    sync_app("vietnam_compliance")
+                else:
+                    _original_sync()
+            except Exception:
+                frappe.log_error("Sync mẫu BCTC VN", frappe.get_traceback())
+            finally:
+                frappe.flags.in_import = False
             return
         return _original_sync(chart_of_accounts, existing_company)
 
