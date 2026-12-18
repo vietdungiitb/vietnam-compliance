@@ -32,9 +32,16 @@ VN_CHART = "Vietnam - Hệ thống tài khoản TT99/2025"
 #: TK không trình bày trực tiếp trên B01/B02 — whitelist kèm lý do (coverage).
 WHITELIST_PREFIXES = (
     "911",  # tổng hợp kết chuyển kết quả kinh doanh
-    "621", "622", "623", "627", "631",  # chi phí sản xuất tập hợp, vốn hoá vào 154/632
-    "6111", "6112",  # mua hàng theo kiểm kê định kỳ, kết chuyển vào giá vốn/tồn kho
-    "441", "461", "466",  # nguồn vốn đầu tư XDCB/kinh phí sự nghiệp (TT200), ngoài B01-DN thông thường
+    "621",
+    "622",
+    "623",
+    "627",
+    "631",  # chi phí sản xuất tập hợp, vốn hoá vào 154/632
+    "6111",
+    "6112",  # mua hàng theo kiểm kê định kỳ, kết chuyển vào giá vốn/tồn kho
+    "441",
+    "461",
+    "466",  # nguồn vốn đầu tư XDCB/kinh phí sự nghiệp (TT200), ngoài B01-DN thông thường
 )
 
 
@@ -168,7 +175,7 @@ def test_reference_codes_are_identifiers_and_formulas_reference_declared():
         assert len(codes) == len(set(codes)), "reference_code trùng"
         for row in account_rows(tpl):
             code = row.get("reference_code")
-            assert code and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", code), row
+            assert code and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", code), row
         declared = set(codes)
         for row in rows:
             if row.get("data_source") == "Calculated Amount":
@@ -176,6 +183,40 @@ def test_reference_codes_are_identifiers_and_formulas_reference_declared():
                 refs = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", formula))
                 assert refs, f"công thức không tham chiếu dòng nào: {row.get('display_name')}"
                 assert refs <= declared, f"công thức tham chiếu code lạ: {refs - declared}"
+
+
+#: Công thức kỳ vọng cho mọi dòng Calculated Amount (oracle độc lập theo
+#: Phụ lục IV; bắt cả đổi dấu và cắt/thừa số hạng — mutation từng chứng minh
+#: sentinel-only bỏ sót hai lỗi này).
+EXPECTED_CALC_FORMULAS = {
+    "MS110": "MS111",
+    "MS100": "MS110+MS120+MS130+MS140+MS160",
+    "MS200": "MS220+MS230+MS240+MS250+MS260+MS270",
+    "MS280": "MS100+MS200",
+    "MS310": "MS311+MS313+MS314+MS315+MS316+MS317+MS318+MS320+MS321+MS323",
+    "MS330": "MS338+MS339+MS340+MS342+MS343+MS344",
+    "MS300": "MS310+MS330",
+    "MS420": "MS420A+MS420B+MSTMP",
+    "MS400": "MS411+MS412+MS413+MS414+MS415+MS416+MS417+MS418+MS419+MS420",
+    "MS440": "MS300+MS400",
+    "MSBALANCECHECK": "MS280-MS440",
+    "MS10": "MS01+MS02",
+    "MS20": "MS10+MS11",
+    "MS30": "MS20+MS22+MS23+MS25+MS26",
+    "MS40": "MS31+MS32",
+    "MS50": "MS30+MS40",
+    "MS60": "MS50+MS51+MS52",
+}
+
+
+def test_calculated_formulas_match_expected_oracle():
+    seen: dict[str, str] = {}
+    for tpl in load_templates().values():
+        for row in tpl["rows"]:
+            if row.get("data_source") == "Calculated Amount":
+                normalized = re.sub(r"\s+", "", row["calculation_formula"] or "")
+                seen[row["reference_code"]] = normalized
+    assert seen == EXPECTED_CALC_FORMULAS
 
 
 def test_sentinel_eval_formulas_are_not_constants():
@@ -192,6 +233,71 @@ def test_sentinel_eval_formulas_are_not_constants():
             assert v1 != v2, f"công thức như hằng số (không thể là mã số trần): {formula}"
 
 
+BS_ASSET_CODES = {
+    "MS111",
+    "MS120",
+    "MS130",
+    "MS140",
+    "MS160",
+    "MS220",
+    "MS230",
+    "MS240",
+    "MS250",
+    "MS260",
+    "MS270",
+}
+BS_LIAB_EQUITY_CODES = {
+    "MS311",
+    "MS313",
+    "MS314",
+    "MS315",
+    "MS316",
+    "MS317",
+    "MS318",
+    "MS320",
+    "MS321",
+    "MS323",
+    "MS338",
+    "MS339",
+    "MS340",
+    "MS342",
+    "MS343",
+    "MS344",
+    "MS411",
+    "MS412",
+    "MS413",
+    "MS414",
+    "MS415",
+    "MS416",
+    "MS417",
+    "MS418",
+    "MS419",
+    "MS420A",
+    "MS420B",
+    "MSTMP",
+}
+
+
+def test_balance_type_and_reverse_sign_convention():
+    templates = load_templates()
+    for row in account_rows(templates["BS"]):
+        assert row["balance_type"] == "Closing Balance", row["reference_code"]
+        code = row["reference_code"]
+        if code in BS_ASSET_CODES:
+            assert row["reverse_sign"] == 0, code
+        else:
+            assert code in BS_LIAB_EQUITY_CODES, f"code BS lạ: {code}"
+            assert row["reverse_sign"] == 1, code
+    for row in account_rows(templates["PL"]):
+        assert row["balance_type"] == "Period Movement (Debits - Credits)", row["reference_code"]
+        assert row["reverse_sign"] == 1, row["reference_code"]
+    for tpl in templates.values():
+        for row in tpl["rows"]:
+            if row.get("data_source") == "Calculated Amount":
+                assert row["reverse_sign"] == 0, row["reference_code"]
+                assert row.get("balance_type") in ("", None), row["reference_code"]
+
+
 def _ma_of(row: dict) -> str | None:
     m = re.search(r"\((\d+[a-z]?)\)\s*$", row.get("display_name") or "")
     return m.group(1) if m else None
@@ -201,22 +307,80 @@ def test_official_ma_fixture():
     templates = load_templates()
     bs_ma = {_ma_of(r) for r in templates["BS"]["rows"]}
     required_bs = {
-        "100", "110", "111", "120", "130", "140", "160", "200", "220", "230",
-        "240", "250", "260", "270", "280", "300", "310", "311", "313", "314",
-        "315", "316", "317", "318", "320", "321", "323", "330", "338", "339",
-        "340", "342", "343", "344", "400", "411", "412", "413", "414", "415",
-        "416", "417", "418", "419", "420", "420a", "420b", "440",
+        "100",
+        "110",
+        "111",
+        "120",
+        "130",
+        "140",
+        "160",
+        "200",
+        "220",
+        "230",
+        "240",
+        "250",
+        "260",
+        "270",
+        "280",
+        "300",
+        "310",
+        "311",
+        "313",
+        "314",
+        "315",
+        "316",
+        "317",
+        "318",
+        "320",
+        "321",
+        "323",
+        "330",
+        "338",
+        "339",
+        "340",
+        "342",
+        "343",
+        "344",
+        "400",
+        "411",
+        "412",
+        "413",
+        "414",
+        "415",
+        "416",
+        "417",
+        "418",
+        "419",
+        "420",
+        "420a",
+        "420b",
+        "440",
     }
     assert required_bs <= bs_ma, f"thiếu mã B01: {sorted(required_bs - bs_ma)}"
     pl_ma = {_ma_of(r) for r in templates["PL"]["rows"]}
     required_pl = {
-        "01", "02", "10", "11", "20", "22", "23", "25", "26", "30", "31",
-        "32", "40", "50", "51", "52", "60",
+        "01",
+        "02",
+        "10",
+        "11",
+        "20",
+        "22",
+        "23",
+        "25",
+        "26",
+        "30",
+        "31",
+        "32",
+        "40",
+        "50",
+        "51",
+        "52",
+        "60",
     }
     assert required_pl <= pl_ma, f"thiếu mã B02: {sorted(required_pl - pl_ma)}"
-    assert any(
-        r.get("reference_code") == "MSBALANCECHECK" for r in templates["BS"]["rows"]
-    ), "BS thiếu dòng kiểm tra cân đối MSBALANCECHECK"
+    assert any(r.get("reference_code") == "MSBALANCECHECK" for r in templates["BS"]["rows"]), (
+        "BS thiếu dòng kiểm tra cân đối MSBALANCECHECK"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -224,16 +388,36 @@ def test_official_ma_fixture():
 # ---------------------------------------------------------------------------
 
 
-def test_every_filter_condition_matches_real_account(charts):
+ALLOWED_FILTER_FIELDS = {
+    "account_number",
+    "account_name",
+    "root_type",
+    "account_type",
+    "account_category",
+    "company",
+    "is_group",
+    "disabled",
+}
+ALLOWED_FILTER_OPS = {"=", "!=", "like", "not like", "in"}
+ALLOWED_ROOT_TYPES = {"Asset", "Liability", "Equity", "Income", "Expense"}
+
+
+def test_every_filter_condition_is_valid_and_matches_real_account(charts):
     union = [acc for leaves in charts.values() for acc in leaves]
     for tpl in load_templates().values():
         for row in account_rows(tpl):
             parsed = ast.literal_eval(row["calculation_formula"])
             for cond in _iter_conds(parsed):
+                assert cond[0] in ALLOWED_FILTER_FIELDS, f"field lạ: {cond}"
+                assert cond[1] in ALLOWED_FILTER_OPS, f"op lạ: {cond}"
+                if cond[1] == "in":
+                    assert isinstance(cond[2], list), f"op 'in' cần list: {cond}"
+                if cond[0] == "root_type":
+                    values = cond[2] if cond[1] == "in" else [cond[2]]
+                    assert set(values) <= ALLOWED_ROOT_TYPES, f"root_type lạ: {cond}"
                 if cond[0] in ("account_number", "account_name") and cond[1] in ("=", "like"):
                     assert any(_cond_match(cond, acc) for acc in union), (
-                        f"điều kiện không khớp TK thật nào: {cond} "
-                        f"(dòng {row.get('reference_code')})"
+                        f"điều kiện không khớp TK thật nào: {cond} (dòng {row.get('reference_code')})"
                     )
 
 
@@ -254,9 +438,9 @@ def test_coverage_and_single_match_per_template(charts):
                     matched_by[number] += 1
         for acc in leaves:
             if matched_by[acc["account_number"]] == 0:
-                assert any(
-                    acc["account_number"].startswith(p) for p in WHITELIST_PREFIXES
-                ), f"{fname} TK {acc['account_number']} ({acc['account_name']}) chưa được map/whitelist"
+                assert any(acc["account_number"].startswith(p) for p in WHITELIST_PREFIXES), (
+                    f"{fname} TK {acc['account_number']} ({acc['account_name']}) chưa được map/whitelist"
+                )
 
 
 # ---------------------------------------------------------------------------
@@ -276,7 +460,7 @@ def _stub_modules(*, sync_app_raises: bool = False, sync_app_missing: bool = Fal
 
     frappe = types.ModuleType("frappe")
     frappe.flags = types.SimpleNamespace(in_import=False)
-    frappe.whitelist = lambda *a, **k: (lambda fn: fn)  # noqa: ARG005
+    frappe.whitelist = lambda *a, **k: lambda fn: fn  # noqa: ARG005
     frappe.log_error = lambda *a, **k: calls["log_error"].append((a, k))
     frappe.get_traceback = lambda: "TB"
     sys.modules["frappe"] = frappe
