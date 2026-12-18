@@ -415,6 +415,9 @@ def test_every_filter_condition_is_valid_and_matches_real_account(charts):
                 if cond[0] == "root_type":
                     values = cond[2] if cond[1] == "in" else [cond[2]]
                     assert set(values) <= ALLOWED_ROOT_TYPES, f"root_type lạ: {cond}"
+                    assert any(_cond_match(cond, acc) for acc in union), (
+                        f"root_type không khớp TK thật nào: {cond}"
+                    )
                 if cond[0] in ("account_number", "account_name") and cond[1] in ("=", "like"):
                     assert any(_cond_match(cond, acc) for acc in union), (
                         f"điều kiện không khớp TK thật nào: {cond} (dòng {row.get('reference_code')})"
@@ -441,6 +444,23 @@ def test_coverage_and_single_match_per_template(charts):
                 assert any(acc["account_number"].startswith(p) for p in WHITELIST_PREFIXES), (
                     f"{fname} TK {acc['account_number']} ({acc['account_name']}) chưa được map/whitelist"
                 )
+
+
+def test_mstmp_provisional_filter_is_pinned(charts):
+    """Dòng tạm tính 420b phải gom đúng Income+Expense, không hơn không kém.
+
+    Mutation từng lọt lưới: đổi thành ["Income"] hoặc ["Asset"] vẫn xanh vì
+    coverage chéo template che mất — pin exact điều kiện + tập khớp.
+    """
+    bs = load_templates()["BS"]
+    rows = [r for r in account_rows(bs) if r.get("reference_code") == "MSTMP"]
+    assert len(rows) == 1
+    conds = list(_iter_conds(ast.literal_eval(rows[0]["calculation_formula"])))
+    assert conds == [["root_type", "in", ["Income", "Expense"]]]
+    leaves = charts["vn_tt99.json"]
+    matched = {a["account_number"] for a in row_matches(rows[0], leaves)}
+    expected = {a["account_number"] for a in leaves if a["root_type"] in ("Income", "Expense")}
+    assert matched == expected
 
 
 # ---------------------------------------------------------------------------
