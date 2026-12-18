@@ -1,2 +1,3 @@
 vietnam_compliance.patches.v0_2.cleanup_legacy_provinces
 vietnam_compliance.patches.v0_3.ensure_vn_setup
+vietnam_compliance.patches.v0_3.ensure_financial_report_templates

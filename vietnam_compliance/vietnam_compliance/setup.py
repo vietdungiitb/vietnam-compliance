@@ -34,9 +34,25 @@ def after_install() -> None:
     )
 
     set_default_print_formats()
+    ensure_financial_report_templates()
     # Không gọi frappe.db.commit(): Frappe quản lý transaction theo request
     # (S2 của ERP-Edusuccess). Commit tay phá rollback khi setup lỗi giữa chừng.
     print("✅ Vietnam Compliance: Installation complete")
+
+
+def ensure_financial_report_templates() -> None:
+    """Tạo mẫu BCTC VN (B01-DN/B02-DN TT99) vào DB nếu chưa có.
+
+    Dùng cơ chế sync gốc của ERPNext: quét thư mục ``financial_report_template/``
+    của mọi app đã cài, chỉ insert mẫu chưa tồn tại (idempotent). Site cài mới
+    nhận qua ``after_install``; site nâng cấp nhận qua patch migrate
+    ``v0_3.ensure_financial_report_templates``.
+    """
+    from erpnext.accounts.doctype.financial_report_template.financial_report_template import (
+        sync_financial_report_templates,
+    )
+
+    sync_financial_report_templates()
 
 
 def before_uninstall() -> None:
